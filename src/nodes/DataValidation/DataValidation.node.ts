@@ -1,5 +1,6 @@
 import { IExecuteFunctions } from "n8n-core";
 import {
+  IDataObject,
   INodeExecutionData,
   INodeType,
   INodeTypeDescription,
@@ -20,7 +21,14 @@ export class DataValidation implements INodeType {
       color: "#000000",
     },
     inputs: ["main"],
-    outputs: ["main"],
+    // When `useErrorOutput` is false (default) the node has a single "main"
+    // output and throws on validation failure — matching previous behaviour.
+    // When toggled on it exposes a second "Invalid" output so validation
+    // failures can be handled inside the workflow. Expression-driven outputs
+    // are evaluated by modern n8n at workflow-edit time; the cast is needed
+    // because the n8n-workflow typing pinned here predates this feature.
+    outputs:
+      `={{ $parameter["useErrorOutput"] === true ? [{ type: "main", displayName: "Valid" }, { type: "main", displayName: "Invalid" }] : [{ type: "main" }] }}` as unknown as string[],
     properties: [
       {
         displayName: "JSON Schema",
@@ -47,14 +55,25 @@ export class DataValidation implements INodeType {
         description:
           "Visit https://ajv.js.org/ or https://json-schema.org/ to learn how to describe your validation rules in JSON Schemas",
       },
+      {
+        displayName: "Use Error Output",
+        name: "useErrorOutput",
+        type: "boolean",
+        default: false,
+        description:
+          "Whether to route items that fail validation to a second 'Invalid' output (carrying the original item plus an `error` object with the Ajv errors) instead of throwing and stopping the workflow. Schema-compile failures still throw.",
+      },
     ],
   };
 
   async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
     const items = this.getInputData();
-    const returnData: INodeExecutionData[] = [];
+    const validItems: INodeExecutionData[] = [];
+    const invalidItems: INodeExecutionData[] = [];
 
     const jsonSchemaString = this.getNodeParameter("jsonSchema", 0);
+    const useErrorOutput =
+      this.getNodeParameter("useErrorOutput", 0, false) === true;
 
     if (typeof jsonSchemaString !== "string") {
       throw new NodeOperationError(this.getNode(), "Invalid JSON Schema");
@@ -81,11 +100,27 @@ export class DataValidation implements INodeType {
       // eslint-disable-next-line @typescript-eslint/no-non-null-assertion
       const item = items[itemIndex]!;
 
-      const json = item["json"];
+      const json: IDataObject = item.json;
 
       const valid = validate(json);
 
       if (!valid) {
+        if (useErrorOutput) {
+          const errorJson: IDataObject = Object.assign({}, json, {
+            error: {
+              message: "Invalid data",
+              errors: validate.errors,
+            },
+          });
+          invalidItems.push({
+            json: errorJson,
+            pairedItem: {
+              item: itemIndex,
+            },
+          });
+          continue;
+        }
+
         throw new NodeApiError(
           this.getNode(),
           {
@@ -100,7 +135,7 @@ export class DataValidation implements INodeType {
         );
       }
 
-      returnData.push({
+      validItems.push({
         json,
         pairedItem: {
           item: itemIndex,
@@ -108,6 +143,10 @@ export class DataValidation implements INodeType {
       });
     }
 
-    return this.prepareOutputData(returnData);
+    if (useErrorOutput) {
+      return [validItems, invalidItems];
+    }
+
+    return this.prepareOutputData(validItems);
   }
 }

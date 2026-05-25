@@ -75,10 +75,10 @@
   },
   "jest": {
     "moduleFileExtensions": [
-      "js",
-      "json",
       "ts",
-      "tsx"
+      "tsx",
+      "js",
+      "json"
     ],
     "rootDir": ".",
     "testMatch": [
