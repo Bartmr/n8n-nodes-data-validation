@@ -3,7 +3,6 @@ import {
   INodeExecutionData,
   INodeType,
   INodeTypeDescription,
-  NodeApiError,
   NodeOperationError,
 } from "n8n-workflow";
 import Ajv, { Schema } from "ajv";
@@ -20,7 +19,7 @@ export class DataValidation implements INodeType {
       color: "#000000",
     },
     inputs: ["main"],
-    outputs: ["main"],
+    outputs: ["main", "error"],
     properties: [
       {
         displayName: "JSON Schema",
@@ -53,6 +52,7 @@ export class DataValidation implements INodeType {
   async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
     const items = this.getInputData();
     const returnData: INodeExecutionData[] = [];
+    const errorData: INodeExecutionData[] = [];
 
     const jsonSchemaString = this.getNodeParameter("jsonSchema", 0);
 
@@ -86,18 +86,21 @@ export class DataValidation implements INodeType {
       const valid = validate(json);
 
       if (!valid) {
-        throw new NodeApiError(
-          this.getNode(),
-          {
-            errors: JSON.stringify(validate.errors, undefined, 4),
+        const errors = validate.errors ?? [];
+        errorData.push({
+          json: {
+            error: {
+              message: "Invalid data",
+              description: JSON.stringify(errors, undefined, 4),
+              errors,
+            },
           },
-          {
-            itemIndex,
-            message: "Invalid data",
-            description: JSON.stringify(validate.errors, undefined, 4),
-            httpCode: "400",
-          }
-        );
+          pairedItem: {
+            item: itemIndex,
+            output: 1,
+          },
+        });
+        continue;
       }
 
       returnData.push({
@@ -108,6 +111,6 @@ export class DataValidation implements INodeType {
       });
     }
 
-    return this.prepareOutputData(returnData);
+    return this.prepareOutputData([returnData, errorData]);
   }
 }
